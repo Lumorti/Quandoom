@@ -1,7 +1,7 @@
 
 ## Quandoom
 
-It is a well-known fact that all useful computational devices ever created are [capable of running DOOM](https://www.reddit.com/r/itrunsdoom/). Despite decades of active research, there is yet to be developed a single practical use for quantum computers. This changes today, with the release of Quandoom, a port of the first level of DOOM designed for a quantum computer, given as a single QASM file, using a mere 70,000 qubits and 80 million gates. Although such a quantum computer doesn't exist right now, Quandoom is efficiently simulatable on a classical computer, capable of running at 10-20 fps on my laptop using the accompanying lightweight (150 lines of C++) QASM simulator. The code used to generate the circuit can be found [here](https://github.com/Lumorti/QuandoomEngine). There is also an arXiv document explaining things [here](https://arxiv.org/abs/2412.12162v1).
+It is a well-known fact that all useful computational devices ever created are [capable of running DOOM](https://www.reddit.com/r/itrunsdoom/). Despite decades of active research, there is yet to be developed a single practical use for quantum computers. This changes today, with the release of Quandoom, a port of the first level of DOOM designed for a quantum computer, given as a single QASM file, using a mere 70,000 qubits and 80 million gates. Although such a quantum computer doesn't exist right now, Quandoom is efficiently simulatable on a classical computer, capable of running at 10-20 fps on my laptop using the accompanying lightweight QASM simulator. This repository contains both the simulator and the code used to generate the circuit. There is also an arXiv document explaining things [here](https://arxiv.org/abs/2412.12162v1).
 
 The game loop is as follows:
 1) the user pressing a key sets the value of one of the input qubits
@@ -35,9 +35,9 @@ Alright, so after like a year of working on this I got bored, so it doesn't have
 - imp fireball is hitscan rather than a projectile
 - minor tweaks regarding armor/health/damage to make it more reversible-friendly
 
-### Compiling The Simulator
+### Compiling
 
-If the distributed executable doesn't work for you (or you don't trust my binaries), you can compile it yourself on Linux using:
+If the distributed executable doesn't work for you (or you don't trust my binaries), or you want to generate the circuit yourself, you can compile everything on Linux using:
 ```bash
 sudo apt-get install g++ make libsdl2-dev libomp-dev -y
 git clone https://github.com/Lumorti/Quandoom
@@ -52,6 +52,33 @@ git clone https://github.com/Lumorti/Quandoom
 cd Quandoom
 make macos
 ```
+
+This makes two types of executable: **run** (the simulator) and **gen** (the code generating the circuit). The simulator needs SDL and OpenMP, whilst the generator doesn't have any non-standard dependencies, it's pure C++.
+
+If you wanna use this code to try to make your own 3D quantum game, be my guest, I would love to see it. Or maybe better would be actually turn this into a more portable/versatile game engine to make it even easier for people to do stuff like this as a quantum circuit.
+
+### Full and Partial
+
+There are two versions of the circuit:
+- **full** (`make full`, giving `gen_full` and `run_full`): everything happens in the circuit, including drawing the screen. This needs about 66k qubits, most of which are the pixels.
+- **partial** (`make partial`, giving `gen_partial` and `run_partial`): the circuit only does the game logic (movement, collisions, enemies, shooting etc.), with the screen then being drawn classically based on the state of the qubits. This needs 319 qubits, and far fewer gates.
+
+For example, to generate and then play the partial version:
+```
+make partial
+./gen_partial
+./run_partial quandoom_partial.qasm
+```
+
+The type is written at the top of each file, so the simulators will refuse to run the wrong one. Run these from the main folder of the repository, since they need the sprites.
+
+### Notes
+
+Some things that have been pointed out to me or asked about, since the release:
+- There are some MCMT instructions that technically aren't valid QASM, since I use a lot of "x qubit1 qubit2" to mean that we apply an x gate to qubit 1 and also simultaneously to qubit 2. But apparently that isn't in the OPENQASM 3 standard, despite it being physically valid. I cannot be bothered to change the code to make it specifically compliant, because conforming specifically to the QASM standard is not the aim of the project. The circuit is a valid quantum circuit, and that's what matters. Also, the file size would be huge if we have to split x q1 q2 q3 ... q10000 into 10000 different instructions. Also, simulation speed will be reduced, I deliberately compress things like static sprite draws into big x gates acting in parallel on many qubits.
+- Yes, the sprites are all pre-scaled, as I didn't want to have to do nearest neighbour scaling inside the circuit. Likewise, the ray casting is also baked-in (i.e. pre-calculated for all sections in each room). It's not pretty, but it works and it keeps the circuit smaller.
+- None of the original DOOM source code was used to make this. It's a rendering engine built from the ground up using reversible gates. It would have been a lot more effort to try to convert the non-reversible code directly.
+- I'm aware that the addition subroutine and other binary operations are far from optimal. The circuit size could be reduced with optimization of these, it's true, but at some point I was so sick of dealing with binary operations that I just wanted to get to doing the "fun" game logic and sprite stuff.
 
 ### Legal Disclaimer
 
