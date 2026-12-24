@@ -4,8 +4,11 @@
 #include "registers.h"
 #include "binary.h"
 #include "draw.h"
+#include <numeric>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 
 // ------------------------------------------
 //               INTEGER MATHS
@@ -13,12 +16,12 @@
 
 // The circuit uses registers with a fixed number of qubits, so to get the same results we need to
 // wrap around in the same way. This takes the lowest bits of a number as a signed value
-static int wrap(long val, int bits) {
-    long range = 1L << bits;
+static int wrap(int64_t val, int bits) {
+    int64_t range = int64_t(1) << bits;
     val &= range - 1;
     return val >= range/2 ? val - range : val;
 }
-static int wrap(long val) {
+static int wrap(int64_t val) {
     return wrap(val, qubitsPer);
 }
 
@@ -29,18 +32,18 @@ static int shrink(int val, int bits) {
 }
 
 // Rotate the bits of a number to the left
-static long rotate(long val, int shift, int bits) {
-    long mask = (1L << bits) - 1;
+static int64_t rotate(int64_t val, int shift, int bits) {
+    int64_t mask = (int64_t(1) << bits) - 1;
     val &= mask;
     return ((val << shift) | (val >> (bits - shift))) & mask;
 }
 
 // Shift left whilst keeping the sign, with anything that doesn't fit ending up at the bottom
 static int shiftLeftSigned(int val, int shift) {
-    long low = rotate(val, shift, qubitsPer-1);
+    int64_t low = rotate(val, shift, qubitsPer-1);
     if (val < 0) {
         low ^= (1 << shift) - 1;
-        low |= 1L << (qubitsPer-1);
+        low |= int64_t(1) << (qubitsPer-1);
     }
     return wrap(low);
 }
@@ -48,9 +51,9 @@ static int shiftLeftSigned(int val, int shift) {
 // Division rounding towards zero, with division by zero giving all ones. Whatever is already in the
 // remainder is flipped with the thing being divided
 static int divide(int val, int by, int& remainder) {
-    long top = std::abs(long(val)) ^ remainder;
-    long bottom = std::abs(long(by));
-    long result = (1L << qubitsPer) - 1;
+    int64_t top = std::abs(int64_t(val)) ^ remainder;
+    int64_t bottom = std::abs(int64_t(by));
+    int64_t result = (int64_t(1) << qubitsPer) - 1;
     if (bottom != 0) {
         result = top / bottom;
         top %= bottom;
@@ -65,12 +68,12 @@ static int divide(int val, int by) {
 
 // Comparing two registers looks at the sign of the difference, which can wrap
 static bool lessOrEqual(int a, int b) {
-    return wrap(long(b) - a) >= 0;
+    return wrap(int64_t(b) - a) >= 0;
 }
 
 // Project onto the screen
 static int project(int val, int depth, int centre) {
-    return wrap(long(divide(wrap(long(val) * eY), depth)) + centre);
+    return wrap(int64_t(divide(wrap(int64_t(val) * eY), depth)) + centre);
 }
 
 // ------------------------------------------
@@ -181,9 +184,9 @@ void Renderer::drawScreenLine(int x1, int y1, int x2, int y2) {
 
 // Rotate a point to be relative to the player
 Renderer::LineEnd Renderer::toCamera(const std::vector<int>& point, int extraZ) const {
-    long diffX = point[0] - playerX;
-    long diffY = point[1] - playerY;
-    long diffZ = playerZ - point[2] - extraZ;
+    int64_t diffX = point[0] - playerX;
+    int64_t diffY = point[1] - playerY;
+    int64_t diffZ = playerZ - point[2] - extraZ;
     LineEnd end;
     end.x = wrap(diffX*cosTheta + diffY*sinTheta);
     end.y = wrap(diffY*cosTheta - diffX*sinTheta);
@@ -195,20 +198,20 @@ Renderer::LineEnd Renderer::toCamera(const std::vector<int>& point, int extraZ) 
 // Clip a line against each side of the view
 void Renderer::clipLine(LineEnd& p1, LineEnd& p2, bool outFar1, bool outFar2) const {
     const int clipShift = 5;
-    const long diffX = wrap(long(p2.x) - p1.x);
-    const long diffY = wrap(long(p2.y) - p1.y);
-    const long diffZ = wrap(long(p2.z) - p1.z);
-    const long diffZScaled = wrap(long(p2.zScaled) - p1.zScaled);
+    const int64_t diffX = wrap(int64_t(p2.x) - p1.x);
+    const int64_t diffY = wrap(int64_t(p2.y) - p1.y);
+    const int64_t diffZ = wrap(int64_t(p2.z) - p1.z);
+    const int64_t diffZScaled = wrap(int64_t(p2.zScaled) - p1.zScaled);
 
     // The remainder isn't cleared by the circuit between divisions, so here we also keep it
     int remainder = 0;
 
     // Move a point along the line by some fraction. The scaled z is only updated by the top and
     // bottom planes, since it's not needed after that
-    auto move = [&](LineEnd& p, int sign, long top, long bottom, bool moveScaled) {
-        long t = divide(shiftLeftSigned(wrap(top), clipShift), wrap(bottom), remainder);
-        auto moveBy = [&](int& val, long diff) {
-            val = wrap(val + sign * long(wrap(diff*t) >> clipShift));
+    auto move = [&](LineEnd& p, int sign, int64_t top, int64_t bottom, bool moveScaled) {
+        int64_t t = divide(shiftLeftSigned(wrap(top), clipShift), wrap(bottom), remainder);
+        auto moveBy = [&](int& val, int64_t diff) {
+            val = wrap(val + sign * int64_t(wrap(diff*t) >> clipShift));
         };
         moveBy(p.x, diffX);
         moveBy(p.z, diffZ);
@@ -218,26 +221,26 @@ void Renderer::clipLine(LineEnd& p1, LineEnd& p2, bool outFar1, bool outFar2) co
     };
 
     // Top
-    bool out1 = lessOrEqual(p1.zScaled, wrap(-long(p1.y)));
-    bool out2 = lessOrEqual(p2.zScaled, wrap(-long(p2.y)));
+    bool out1 = lessOrEqual(p1.zScaled, wrap(-int64_t(p1.y)));
+    bool out2 = lessOrEqual(p2.zScaled, wrap(-int64_t(p2.y)));
     if (out1) {
-        move(p1, 1, long(p1.zScaled) + p1.y, -(diffZScaled + diffY), true);
-        p1.y = wrap(-long(p1.zScaled));
+        move(p1, 1, int64_t(p1.zScaled) + p1.y, -(diffZScaled + diffY), true);
+        p1.y = wrap(-int64_t(p1.zScaled));
     }
     if (out2) {
-        move(p2, -1, long(p2.zScaled) + p2.y, diffZScaled + diffY, true);
-        p2.y = wrap(-long(p2.zScaled));
+        move(p2, -1, int64_t(p2.zScaled) + p2.y, diffZScaled + diffY, true);
+        p2.y = wrap(-int64_t(p2.zScaled));
     }
 
     // Bottom
     out1 = lessOrEqual(p1.y, p1.zScaled);
     out2 = lessOrEqual(p2.y, p2.zScaled);
     if (out1) {
-        move(p1, 1, long(p1.y) - p1.zScaled, diffZScaled - diffY, true);
+        move(p1, 1, int64_t(p1.y) - p1.zScaled, diffZScaled - diffY, true);
         p1.y = p1.zScaled;
     }
     if (out2) {
-        move(p2, -1, long(p2.y) - p2.zScaled, diffY - diffZScaled, true);
+        move(p2, -1, int64_t(p2.y) - p2.zScaled, diffY - diffZScaled, true);
         p2.y = p2.zScaled;
     }
 
@@ -245,21 +248,21 @@ void Renderer::clipLine(LineEnd& p1, LineEnd& p2, bool outFar1, bool outFar2) co
     out1 = p1.y <= nearDist;
     out2 = p2.y <= nearDist;
     if (out1) {
-        move(p1, 1, long(nearDist) - p1.y, diffY, false);
+        move(p1, 1, int64_t(nearDist) - p1.y, diffY, false);
         p1.y = nearDist;
     }
     if (out2) {
-        move(p2, -1, long(p2.y) - nearDist, diffY, false);
+        move(p2, -1, int64_t(p2.y) - nearDist, diffY, false);
         p2.y = nearDist;
     }
 
     // Far, for which the circuit uses the checks from before any clipping
     if (outFar1) {
-        move(p1, 1, long(farDist) - p1.y, diffY, false);
+        move(p1, 1, int64_t(farDist) - p1.y, diffY, false);
         p1.y = farDist;
     }
     if (outFar2) {
-        move(p2, -1, long(p2.y) - farDist, diffY, false);
+        move(p2, -1, int64_t(p2.y) - farDist, diffY, false);
         p2.y = farDist;
     }
 
@@ -267,24 +270,24 @@ void Renderer::clipLine(LineEnd& p1, LineEnd& p2, bool outFar1, bool outFar2) co
     out1 = lessOrEqual(p1.y, p1.x);
     out2 = lessOrEqual(p2.y, p2.x);
     if (out1) {
-        move(p1, 1, long(p1.x) - p1.y, diffY - diffX, false);
+        move(p1, 1, int64_t(p1.x) - p1.y, diffY - diffX, false);
         p1.y = p1.x;
     }
     if (out2) {
-        move(p2, -1, long(p2.x) - p2.y, diffX - diffY, false);
+        move(p2, -1, int64_t(p2.x) - p2.y, diffX - diffY, false);
         p2.y = p2.x;
     }
 
     // Left
-    out1 = lessOrEqual(p1.x, wrap(-long(p1.y)));
-    out2 = lessOrEqual(p2.x, wrap(-long(p2.y)));
+    out1 = lessOrEqual(p1.x, wrap(-int64_t(p1.y)));
+    out2 = lessOrEqual(p2.x, wrap(-int64_t(p2.y)));
     if (out1) {
-        move(p1, 1, -long(p1.x) - p1.y, diffY + diffX, false);
-        p1.y = wrap(-long(p1.x));
+        move(p1, 1, -int64_t(p1.x) - p1.y, diffY + diffX, false);
+        p1.y = wrap(-int64_t(p1.x));
     }
     if (out2) {
-        move(p2, -1, long(p2.x) + p2.y, diffY + diffX, false);
-        p2.y = wrap(-long(p2.x));
+        move(p2, -1, int64_t(p2.x) + p2.y, diffY + diffX, false);
+        p2.y = wrap(-int64_t(p2.x));
     }
 
 }
@@ -294,7 +297,7 @@ void Renderer::drawWorldLine(LineEnd p1, LineEnd p2) {
 
     // Check which sides of the view each end is outside of
     auto getOutside = [](const LineEnd& p) {
-        int minusY = wrap(-long(p.y));
+        int minusY = wrap(-int64_t(p.y));
         return std::vector<bool>{
             lessOrEqual(p.y, p.x), lessOrEqual(p.x, minusY),
             lessOrEqual(p.zScaled, minusY), lessOrEqual(p.y, p.zScaled),
@@ -336,9 +339,9 @@ void Renderer::drawWorldLine(LineEnd p1, LineEnd p2) {
 void Renderer::drawWorldSprite(const std::string& sheet, const std::string& pose, int xCoord, int yCoord, int zCoord) {
 
     // Rotate and project, giving the centre as well as the top and bottom
-    long diffX = wrap(long(xCoord) - playerX);
-    long diffY = wrap(long(yCoord) - playerY);
-    long diffZ = wrap(long(zCoord) - playerZ);
+    int64_t diffX = wrap(int64_t(xCoord) - playerX);
+    int64_t diffY = wrap(int64_t(yCoord) - playerY);
+    int64_t diffZ = wrap(int64_t(zCoord) - playerZ);
     int dX = wrap(diffX*cosTheta + diffY*sinTheta);
     int dY = wrap(diffY*cosTheta - diffX*sinTheta);
     int dZ = wrap(-rotate(diffZ, leftShift, qubitsPer));
@@ -347,8 +350,8 @@ void Renderer::drawWorldSprite(const std::string& sheet, const std::string& pose
     }
     int x = project(dX, dY, eX);
     int bottom = project(dZ, dY, eZ);
-    int top = project(wrap(long(dZ) - spriteWorldHeight*(1 << leftShift)), dY, eZ);
-    int size = wrap(long(bottom) - top);
+    int top = project(wrap(int64_t(dZ) - spriteWorldHeight*(1 << leftShift)), dY, eZ);
+    int size = wrap(int64_t(bottom) - top);
     if (x > screenWidth-10 || x < 10 || bottom < 10 || size < 1 || size > maxSpriteHeight) {
         return;
     }
@@ -392,12 +395,12 @@ static bool isOnFloor(const Wall& wall, int playerX, int playerY) {
     int endY = startY + (wall.endLoc[1] - s[4]);
     int xDiff = startX - endX;
     int yDiff = endY - startY;
-    int gcd = std::abs(std::__gcd(xDiff, yDiff));
+    int gcd = std::abs(std::gcd(xDiff, yDiff));
     xDiff /= gcd;
     yDiff /= gcd;
     int extra = thickness*std::sqrt(xDiff*xDiff + yDiff*yDiff);
-    int distance = wrap(long(playerX)*yDiff + long(playerY)*xDiff) - (startX*yDiff + startY*xDiff);
-    int along = wrap(long(playerX)*xDiff - long(playerY)*yDiff);
+    int distance = wrap(int64_t(playerX)*yDiff + int64_t(playerY)*xDiff) - (startX*yDiff + startY*xDiff);
+    int along = wrap(int64_t(playerX)*xDiff - int64_t(playerY)*yDiff);
     int alongStart = startX*xDiff - startY*yDiff;
     int alongEnd = endX*xDiff - endY*yDiff;
     return std::abs(distance) <= extra && along <= alongStart && along >= alongEnd;

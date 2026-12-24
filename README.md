@@ -1,7 +1,10 @@
+Edit 24/12/2026: I got access to Opus 5.6 and told it to optimize this, so now the qubit count is down from 72,376 to 66,435 and the gate count is down from 82.6 million to 3.9 million. There is also now a "partial" mode, in which only the logic is done as quantum and the line drawing is done classically, which cuts the qubit count down to 319 and gate count down to 407,000.
+
+-----------
 
 ## Quandoom
 
-It is a well-known fact that all useful computational devices ever created are [capable of running DOOM](https://www.reddit.com/r/itrunsdoom/). Despite decades of active research, there is yet to be developed a single practical use for quantum computers. This changes today, with the release of Quandoom, a port of the first level of DOOM designed for a quantum computer, given as a single QASM file, using a mere 70,000 qubits and 80 million gates. Although such a quantum computer doesn't exist right now, Quandoom is efficiently simulatable on a classical computer, capable of running at 10-20 fps on my laptop using the accompanying lightweight QASM simulator. This repository contains both the simulator and the code used to generate the circuit. There is also an arXiv document explaining things [here](https://arxiv.org/abs/2412.12162v1).
+It is a well-known fact that all useful computational devices ever created are [capable of running DOOM](https://www.reddit.com/r/itrunsdoom/). Despite decades of active research, there is yet to be developed a single practical use for quantum computers. This changes today, with the release of Quandoom, a port of the first level of DOOM designed for a quantum computer, given as a single QASM file, using a mere 66,000 qubits and 4 million gates. Although such a quantum computer doesn't exist right now, Quandoom is efficiently simulatable on a classical computer, capable of running at 20 fps on my laptop using the accompanying lightweight QASM simulator. This repository contains both the simulator and the code used to generate the circuit. There is also an arXiv document explaining things [here](https://arxiv.org/abs/2412.12162v1).
 
 The game loop is as follows:
 1) the user pressing a key sets the value of one of the input qubits
@@ -9,17 +12,21 @@ The game loop is as follows:
 3) the last 64,000 qubits are measured and displayed as a 320 x 200 screen of binary pixels
 4) the screen and input qubits are reset and the process repeats
 
+There is also a "partial" mode in which the game logic is still handled as a quantum circuit, but the final rendering is done classically, which instead needs only 319 qubits.
+
 ![Gif of Quandoom](example.gif)
 
 ### How To Play It
 
-*Please note - it will use about 5-6 GB of ram and take a while to load since it's a very large circuit file.*
+First, download the latest release for your system from [here](https://github.com/Lumorti/Quandoom/releases/latest) and unzip it. Each one contains both the full circuit and the partial circuit (see [below](#full-and-partial)), as well as a simulator for each.
 
-First, download the latest release for your system from ![here](https://github.com/Lumorti/Quandoom/releases/latest) and unzip it.
+Windows: run the quantum circuit (quandoom_full.qasm) with the simulator by dragging it onto run_full.exe
 
-Windows: run the quantum circuit (quandoom.qasm) with the simulator by dragging it onto simulator.exe
+Linux: open a terminal in the folder and run `./run_full quandoom_full.qasm`
 
-Linux: add run permissions to the simulator using `chmod +x ./simulator.AppImage` and then run the circuit by running `./simulator.AppImage quandoom.qasm`
+macOS (Apple silicon): open a terminal in the folder, run `xattr -dr com.apple.quarantine .` to allow the unsigned executables, and then run `./run_full quandoom_full.qasm`
+
+For the partial version, do the same but with quandoom_partial.qasm and run_partial.
 
 ### Changes Versus The Original
 
@@ -71,6 +78,10 @@ make partial
 ```
 
 The type is written at the top of each file, so the simulators will refuse to run the wrong one. Run these from the main folder of the repository, since they need the sprites.
+
+### Making A Release
+
+Run the "release" workflow from the Actions tab on GitHub. This builds everything, generates both circuits and then creates the next release (v2, v3, etc.) with a zip for each system.
 
 ### Notes
 

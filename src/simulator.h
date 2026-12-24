@@ -51,8 +51,7 @@ public:
         }
         std::vector<char> buffer(1 << 20);
         setvbuf(file, buffer.data(), _IOFBF, buffer.size());
-        char* line = NULL;
-        size_t lineSize = 0;
+        std::vector<char> lineBuffer(1 << 16);
         std::vector<int> numbers;
         std::vector<int32_t> mainCode;
         bool inFunction = false;
@@ -75,7 +74,8 @@ public:
             }
         };
 
-        while (getline(&line, &lineSize, file) != -1) {
+        while (readLine(file, lineBuffer)) {
+            const char* line = lineBuffer.data();
 
             // Count the controls, then extract all of the numbers
             int numControls = 0;
@@ -154,7 +154,6 @@ public:
         }
         randomBits.resize(numRandom);
         bool failed = ferror(file);
-        free(line);
         fclose(file);
         functionStarts[0] = codeSize;
         for (int32_t val : mainCode) {
@@ -207,13 +206,13 @@ public:
         for (int i = reg.start; i < reg.end; i++) {
             val = 2*val + state[i];
         }
-        return reg.base + reg.scale*int(val ^ (reg.offset & ((1L << (reg.end - reg.start)) - 1)));
+        return reg.base + reg.scale*int(val ^ (reg.offset & ((int64_t(1) << (reg.end - reg.start)) - 1)));
     }
     void setRegister(std::vector<uint8_t>& state, const std::string& name, int val) const {
         const Register& reg = findRegister(name);
         val = ((val - reg.base) / reg.scale) ^ reg.offset;
         for (int i = reg.start; i < reg.end; i++) {
-            state[i] = (long(val) >> (reg.end-1-i)) & 1;
+            state[i] = (int64_t(val) >> (reg.end-1-i)) & 1;
         }
     }
 
@@ -222,7 +221,7 @@ public:
     // the pixels that they flip, so afterwards the pixels are combined and the rest is the same for
     // all of them. Returns the total number of gates performed.
     template <typename Random>
-    long runFrame(std::vector<uint8_t>& state, Random random) {
+    int64_t runFrame(std::vector<uint8_t>& state, Random random) {
 
         // The non-saved qubits always start at zero
         std::fill(state.begin() + savedQubits, state.end(), 0);
@@ -236,7 +235,7 @@ public:
         }
 
         // Nothing is shared until the end, so there's no need to actually wait at the barriers
-        long totalGates = 0;
+        int64_t totalGates = 0;
         coreStates.resize(numCores);
         #pragma omp parallel num_threads(numCores) reduction(+:totalGates)
         {
@@ -265,8 +264,8 @@ public:
     // that core (starting from 1), calling the given functions when needing to sync or randomise.
     // Returns the number of gates performed (including any whose controls weren't satisfied)
     template <typename Wait, typename Random>
-    long run(uint8_t* state, int thread, Wait wait, Random random) const {
-        long numGates = 0;
+    int64_t run(uint8_t* state, int thread, Wait wait, Random random) const {
+        int64_t numGates = 0;
         const int32_t* pos = code + functionStarts[0];
         std::vector<const int32_t*> callStack;
         while (true) {
@@ -348,6 +347,20 @@ private:
     std::vector<std::vector<uint8_t>> coreStates;
     std::vector<uint8_t> randomBits;
 
+    // Read a line of any length, returning false at the end of the file. This is instead of getline,
+    // which doesn't exist on Windows
+    static bool readLine(FILE* file, std::vector<char>& line) {
+        size_t length = 0;
+        while (fgets(line.data() + length, int(line.size() - length), file) != NULL) {
+            length += strlen(line.data() + length);
+            if (length + 1 < line.size() || line[length-1] == '\n') {
+                return true;
+            }
+            line.resize(2*line.size());
+        }
+        return length > 0;
+    }
+
     // Find a register, since without it there's nothing sensible to do
     const Register& findRegister(const std::string& name) const {
         auto loc = registers.find(name);
@@ -392,7 +405,7 @@ private:
         int regStart = 2 + vals[1];
         std::string text(vals + 2, vals + regStart);
         std::string binary = "";
-        long asInt = 0;
+        int64_t asInt = 0;
         bool anyOn = false;
         for (int i = regStart; i < numVals; i++) {
             int bit = state[vals[i]];

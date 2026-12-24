@@ -154,11 +154,24 @@ std::vector<std::vector<bool>> loadPPM(const std::string &name) {
 	int h = 0;
     int bits = 0;
     f >> w >> h;
-	ignoreComment(f);
-    f >> bits;
-	ignoreComment(f);
+    if (s == "P4") {
+        f.get();
+    } else {
+	    ignoreComment(f);
+        f >> bits;
+	    ignoreComment(f);
+    }
 	std::vector<bool> img(w*h, false);
-	if (s == "P6") {
+	if (s == "P4") {
+        // One bit per pixel with each row padded to a whole byte, as used in the releases. Here a zero is white
+        std::vector<char> row((w+7)/8);
+        for (int y = 0; y < h; y++) {
+            f.read(row.data(), row.size());
+            for (int x = 0; x < w; x++) {
+                img[y*w + x] = !((row[x/8] >> (7 - x%8)) & 1);
+            }
+        }
+	} else if (s == "P6") {
 		for (size_t i = 0; i < img.size(); i++) {
 			char r, g, b;
 			f >> r >> g >> b;

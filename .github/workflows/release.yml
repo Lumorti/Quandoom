@@ -1,0 +1,191 @@
+# Builds everything and makes a new release. This is started by hand, from the Actions tab.
+# Releases are numbered v1, v2, v3..., each being one more than the highest so far.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  # Not -march=native, since these need to work on other machines
+  RELEASE_FLAGS: -Wall -O3 -pipe -std=gnu++17
+  SDL_VERSION: 2.32.10
+
+jobs:
+
+  circuits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the generators
+        run: make -j4 gen_full gen_partial unit FLAGS="$RELEASE_FLAGS"
+      - name: Test the arithmetic
+        run: ./unit > unit.log || { tail -20 unit.log; exit 1; }
+      - name: Generate the circuits
+        run: |
+          ./gen_full | tail -12
+          ./gen_partial | tail -12
+          ls -l quandoom_full.qasm quandoom_partial.qasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: circuits
+          path: quandoom_*.qasm
+          if-no-files-found: error
+
+  simulators:
+    needs: circuits
+    strategy:
+      matrix:
+        include:
+          # An older Ubuntu, so that it also works on older systems
+          - name: Linux
+            os: ubuntu-latest
+            container: ubuntu:22.04
+            shell: bash
+          - name: Windows
+            os: windows-latest
+            shell: msys2 {0}
+          - name: macOS
+            os: macos-latest
+            shell: bash
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Install dependencies (Linux)
+        if: matrix.name == 'Linux'
+        run: |
+          apt-get update
+          apt-get install -y g++ make cmake curl ca-certificates git \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libegl-dev
+      - name: Install dependencies (Windows)
+        if: matrix.name == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: make tar mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+      - name: Install dependencies (macOS)
+        if: matrix.name == 'macOS'
+        run: brew install libomp
+
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: circuits
+
+      # Static, so that nothing needs to be installed to play. On Linux it still finds X11/Wayland when run
+      - name: Build SDL
+        run: |
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL2-$SDL_VERSION.tar.gz" | tar xz
+          cmake -S "SDL2-$SDL_VERSION" -B sdl-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/sdl" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_AUDIO=OFF
+          cmake --build sdl-build --parallel 4
+          cmake --install sdl-build
+
+      - name: Build the simulators
+        run: |
+          export PATH="$PWD/sdl/bin:$PATH"
+          LIBS="$(sdl2-config --cflags) $(sdl2-config --static-libs)"
+          case "${{ matrix.name }}" in
+            Linux)
+              # With only the static version in this folder, that's the one which gets used
+              mkdir static
+              ln -s "$(g++ -print-file-name=libgomp.a)" static/
+              make -j4 run_full run_partial FLAGS="$RELEASE_FLAGS" \
+                LIBS="-L$PWD/static -static-libgcc -static-libstdc++ $LIBS"
+              ldd run_full run_partial
+              ! ldd run_full run_partial | grep -E "SDL|gomp|stdc" ;;
+            Windows)
+              # Without -mwindows, so that there's a console for the output
+              make -j4 run_full run_partial FLAGS="$RELEASE_FLAGS" LIBS="-static ${LIBS//-mwindows/}"
+              ldd run_full.exe run_partial.exe
+              ! ldd run_full.exe run_partial.exe | grep -iE "SDL|gomp|stdc|ucrt64" ;;
+            macOS)
+              export MACOSX_DEPLOYMENT_TARGET=13.0
+              OMP="$(brew --prefix libomp)"
+              make -j3 run_full run_partial CXX=clang++ FLAGS="$RELEASE_FLAGS" LIBS="$LIBS" \
+                OPENMP="-Xpreprocessor -fopenmp -I$OMP/include $OMP/lib/libomp.a"
+              otool -L run_full run_partial
+              ! otool -L run_full run_partial | grep -E "homebrew|/usr/local" ;;
+          esac
+
+      - name: Check that they run
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          for type in full partial; do
+            ./run_$type quandoom_$type.qasm > $type.log 2>&1 &
+            pid=$!
+            sleep 20
+            kill $pid || { cat $type.log; echo "run_$type stopped early"; exit 1; }
+            wait $pid || true
+            head -5 $type.log
+            grep -q "us to run circuit" $type.log
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: simulators-${{ matrix.name }}
+          path: |
+            run_full
+            run_partial
+            run_full.exe
+            run_partial.exe
+          if-no-files-found: error
+
+  release:
+    needs: [circuits, simulators]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Choose the version
+        run: |
+          # The first release was called v1.0.0, so that counts as v1
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name')
+          last=$(echo "$tags" | sed -nE 's/^v([0-9]+)(\..*)?$/\1/p' | sort -n | tail -1)
+          echo "VERSION=v$((${last:-0} + 1))" >> "$GITHUB_ENV"
+
+      # Each zip has everything needed to play
+      - name: Package
+        run: |
+          python3 tools/pack_sprites.py sprites packed/sprites
+          for name in Linux Windows macOS; do
+            folder="Quandoom-$name-$VERSION"
+            mkdir "$folder"
+            cp artifacts/simulators-$name/run_* artifacts/circuits/*.qasm LICENSE "$folder"
+            cp -r packed/sprites "$folder"
+            chmod +x "$folder"/run_*
+            zip -qr "$folder.zip" "$folder"
+          done
+          ls -lh ./*.zip
+
+      - name: Create the release
+        run: |
+          cat > notes.md <<'EOF'
+          Download the zip for your system and unpack it. Each one contains both simulators and both circuits:
+          - **full**: everything is done by the circuit, including drawing the screen
+          - **partial**: the circuit only does the game logic, with the screen drawn classically
+
+          **Windows**: drag `quandoom_full.qasm` onto `run_full.exe`, or `quandoom_partial.qasm` onto `run_partial.exe`
+
+          **Linux**: from a terminal in the folder, run `./run_full quandoom_full.qasm` or `./run_partial quandoom_partial.qasm`
+
+          **macOS** (Apple silicon): the same as Linux, but first run `xattr -dr com.apple.quarantine .` in the folder, since the binaries aren't signed
+          EOF
+          gh release create "$VERSION" Quandoom-*.zip --target "$GITHUB_SHA" --title "Quandoom $VERSION" --notes-file notes.md

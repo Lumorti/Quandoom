@@ -4,6 +4,7 @@
 #include "gates.h"
 #include "binary.h"
 #include "debug.h"
+#include <numeric>
 #include <map>
 
 // The flags for whether the player is in the current room. These are needed at the same time as 
@@ -129,7 +130,7 @@ static void checkWall(const Wall& wall, const Room& room, std::string regToFlip,
         // The line of the wall
         int xDiff = startLoc[0] - endLoc[0];
         int yDiff = endLoc[1] - startLoc[1];
-        int gcd = std::abs(std::__gcd(xDiff, yDiff));
+        int gcd = std::abs(std::gcd(xDiff, yDiff));
         xDiff /= gcd;
         yDiff /= gcd;
         int c = startLoc[0]*yDiff + startLoc[1]*xDiff;

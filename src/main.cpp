@@ -9,6 +9,7 @@
 // run_partial the circuit only does the game logic and then we draw the screen here
 #ifdef PARTIAL
 #include "renderer.h"
+#include <filesystem>
 const std::string simulatorType = "partial";
 #else
 const std::string simulatorType = "full";
@@ -32,6 +33,17 @@ int main(int argc, char** argv) {
 
     // For drawing the screen if the circuit doesn't
     #ifdef PARTIAL
+    // If not being run from the folder with the sprites, look for them next to the executable
+    std::error_code pathError;
+    char* basePath = SDL_GetBasePath();
+    if (basePath != NULL && !std::filesystem::exists("sprites", pathError)) {
+        std::filesystem::current_path(std::filesystem::u8path(basePath), pathError);
+    }
+    SDL_free(basePath);
+    if (!std::filesystem::exists("sprites", pathError)) {
+        std::cout << "ERROR: Could not find the sprites folder, it should be next to the simulator" << std::endl;
+        return 1;
+    }
     Renderer renderer(sim);
     #endif
 
@@ -78,7 +90,7 @@ int main(int argc, char** argv) {
         auto frameStart = std::chrono::steady_clock::now();
 
         // Run the circuit
-        long numGates = sim.runFrame(state, [&](){return rng() & 1;});
+        int64_t numGates = sim.runFrame(state, [&](){return rng() & 1;});
         std::chrono::duration<double, std::micro> micros = std::chrono::steady_clock::now() - frameStart;
         std::cout << long(micros.count()) << " us to run circuit = " << 1.0e6 / micros.count() << " fps, ";
         std::cout << numGates << " gates over " << sim.numCores << " cores\n";
