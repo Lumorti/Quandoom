@@ -483,7 +483,7 @@ static void enemyLogic(int id, int indexInRoom, std::string hasFired, std::strin
     int recLoc = startRecording();
     int notShootFrame = ((1 << qubitList["weaponFrame"].amount) - 1) ^ 1;
     setVal("weaponFrame", notShootFrame);
-    callSubroutineIfAnd("facingEnemy" + std::to_string(id), {"inputCtrl", "weaponFrame"});
+    callSubroutineIf("facingEnemy" + std::to_string(id), "weaponFrame");
     setVal("weaponFrame", notShootFrame);
     std::string isDead = ancillaLock(1, "isDead");
     std::string isClose = ancillaLock(1, "isClose");

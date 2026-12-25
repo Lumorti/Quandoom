@@ -165,7 +165,7 @@ int writeCircuit(std::string filename) {
         fprintf(file, "#r %s start[%d] end[%d] offset[%d] base[%d] scale[%d]\n", name.c_str(), reg.start, reg.end, reg.offset, reg.base, reg.scale);
     }
 
-    fprintf(file, "# To make this file QASM-compliant, replace all \"ALLQUBITS\" with q[0] q[1] q[2] ... q[%d]\n", qubitsNeeded);
+    fprintf(file, "# To make this file QASM-compliant, replace all \"ALLQUBITS\" with q[0] q[1] q[2] ... q[%d]\n", qubitsNeeded-1);
     fprintf(file, "OPENQASM 3.0;\n");
     fprintf(file, "qreg q[%d];\n", qubitsNeeded);
     for (size_t i = 0; i < subroutines.size(); i++) {

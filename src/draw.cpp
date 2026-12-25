@@ -497,6 +497,9 @@ void functionDrawLine(std::string startX, std::string startY, std::string endX, 
                         subtract(movingShort, gradientSmall, false);
                     }
                 };
+
+                // Whether to run each block of steps. The blocks change keepDrawing, so can't be controlled by it
+                std::string blockNeeded = ancillaLock(1, "blockNeeded");
                 beginSubroutine(name + ",Step");
                     step();
                     drawPixel(drawPixelName);
@@ -535,7 +538,9 @@ void functionDrawLine(std::string startX, std::string startY, std::string endX, 
                     stopRecording(rec);
                     x(keepDrawing);
                     for (int block = 0; block < numBlocks; block++) {
-                        callSubroutineIf(name + ",Block" + std::to_string(block), keepDrawing);
+                        flipIfGreaterOrEqual(blockNeeded, length, block*stepsPerBlock+1);
+                        callSubroutineIf(name + ",Block" + std::to_string(block), blockNeeded);
+                        flipIfGreaterOrEqual(blockNeeded, length, block*stepsPerBlock+1);
                     }
 
                     // The above always does one fewer step than the length. After one more we've 
@@ -556,6 +561,7 @@ void functionDrawLine(std::string startX, std::string startY, std::string endX, 
                     }
                     uncomputeRecording(rec);
                 endSubroutine();
+                ancillaFree(blockNeeded);
 
             }
         }

@@ -1,0 +1,54 @@
+# Builds everything, generates both circuits and checks them. This runs for every push and pull
+# request, and is also the first part of making a release.
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      upload_circuits:
+        description: Whether to keep the circuits, as an artifact called "circuits"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Not -march=native, to be the same as the released versions
+  TEST_FLAGS: -Wall -O3 -pipe -std=gnu++17
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install SDL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev
+      - name: Build everything
+        run: make -j4 all unit check FLAGS="$TEST_FLAGS"
+      - name: Test the arithmetic
+        run: ./unit > unit.log || { tail -20 unit.log; exit 1; }
+      - name: Generate the circuits
+        run: |
+          ./gen_full | tail -12
+          ./gen_partial | tail -12
+          ls -l quandoom_full.qasm quandoom_partial.qasm
+      - name: Check that the circuits are valid
+        run: |
+          python3 tools/check_valid.py quandoom_full.qasm
+          python3 tools/check_valid.py quandoom_partial.qasm
+      - name: Play the partial circuit
+        run: ./check quandoom_partial.qasm partial.txt > partial.log || { tail -40 partial.log; exit 1; }
+      - name: Play the full circuit
+        run: ./check quandoom_full.qasm full.txt > full.log || { tail -40 full.log; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload_circuits
+        with:
+          name: circuits
+          path: quandoom_*.qasm
+          if-no-files-found: error

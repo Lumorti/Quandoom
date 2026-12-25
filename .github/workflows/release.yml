@@ -18,24 +18,12 @@ env:
 
 jobs:
 
+  # Builds, generates and tests the circuits. Releases can only be made from main
   circuits:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build the generators
-        run: make -j4 gen_full gen_partial unit FLAGS="$RELEASE_FLAGS"
-      - name: Test the arithmetic
-        run: ./unit > unit.log || { tail -20 unit.log; exit 1; }
-      - name: Generate the circuits
-        run: |
-          ./gen_full | tail -12
-          ./gen_partial | tail -12
-          ls -l quandoom_full.qasm quandoom_partial.qasm
-      - uses: actions/upload-artifact@v7
-        with:
-          name: circuits
-          path: quandoom_*.qasm
-          if-no-files-found: error
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+    with:
+      upload_circuits: true
 
   simulators:
     needs: circuits

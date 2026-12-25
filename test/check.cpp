@@ -1,12 +1,16 @@
 // Plays a circuit without a window, recording what happens so that two versions of the circuit can 
 // be compared. Rather than having to walk through the level, the player is placed at various places 
 // in each room and then given random inputs. To use this:
-//    ./check <circuit> <output> [scenarios per room] [frames per scenario] [use cores]
+//    ./check <circuit> <output> [scenarios per room] [frames per scenario] [use cores] [frames to explore]
 // and compare the output files. The same seed is always used, so they should be identical, except 
 // that partial circuits don't have some of the registers.
 //
 // For partial circuits the screen is drawn classically. For full circuits it's drawn both ways, 
 // to check that they agree.
+//
+// It also checks that the controls behave and, for partial circuits (since they're much faster), 
+// explores the level from the start of the game to make sure that there's no way out of the map.
+// Returns 1 if there were any problems.
 //
 // By default each scenario runs on a single core. If the last argument is 1 then the scenarios are 
 // instead run one at a time, each split between cores in the same way as the actual simulator.
@@ -19,10 +23,11 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <set>
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cout << "Usage: ./check <circuit> <output> [scenarios per room] [frames per scenario] [use cores]" << std::endl;
+        std::cout << "Usage: ./check <circuit> <output> [scenarios per room] [frames per scenario] [use cores] [frames to explore]" << std::endl;
         return 1;
     }
     int perRoom = argc > 3 ? atoi(argv[3]) : 12;
@@ -42,6 +47,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     bool isFull = sim.type == "full";
+
+    int exploreFrames = argc > 6 ? atoi(argv[6]) : (isFull ? 0 : 1600000);
 
     // Loading sprites isn't thread safe, so only one thing can be drawn at a time
     Renderer renderer(sim);
@@ -67,6 +74,15 @@ int main(int argc, char** argv) {
         {2862, 2998, 774, 1020}, {2686, 3178, 343, 773}, {2833, 3013, 153, 342}
     };
     std::vector<std::string> inputs = {"inputLeft", "inputRight", "inputUp", "inputDown", "inputSpace", "inputAlt", "inputCtrl", "input1", "input2"};
+
+    // How many of the ancillas aren't zero
+    auto countDirty = [&](const std::vector<uint8_t>& state) {
+        int dirty = 0;
+        for (int i = 0; i < sim.savedQubits; i++) {
+            dirty += state[i] && !isNamed[i];
+        }
+        return dirty;
+    };
 
     // Run all the scenarios, the last few being the intro, death and ending screens
     int numScenarios = rooms.size()*perRoom + 6;
@@ -117,10 +133,7 @@ int main(int argc, char** argv) {
                 }
 
                 // The ancillas should all be zero
-                int dirty = 0;
-                for (int i = 0; i < sim.savedQubits; i++) {
-                    dirty += state[i] && !isNamed[i];
-                }
+                int dirty = countDirty(state);
                 numDirty += dirty;
                 if (dirty > 0) {
                     result += " DIRTY=" + std::to_string(dirty);
@@ -158,6 +171,120 @@ int main(int argc, char** argv) {
     for (auto& thread : threads) {
         thread.join();
     }
+
+    // Tapping the fire key for a single frame should do exactly the same as holding it
+    std::vector<std::string> problems;
+    auto random = [](std::mt19937& rng) {
+        return [&rng](){return rng() % 2;};
+    };
+    for (int s = 0; s < int(rooms.size())*4; s++) {
+        auto& room = rooms[s / 4];
+        std::vector<std::vector<uint8_t>> states;
+        for (bool isHeld : {false, true}) {
+            std::mt19937 rng(s);
+            std::vector<uint8_t> state(sim.totalQubits, 0);
+            setReg(state, "postIntro", 1);
+            setReg(state, "playerX", room[0] + int(rng() % (room[1] - room[0] + 1)));
+            setReg(state, "playerY", room[2] + int(rng() % (room[3] - room[2] + 1)));
+            setReg(state, "playerAngle", 1 + rng() % 360);
+            setReg(state, "currentWeapon", s % 2);
+            for (int frame = 0; frame < 4; frame++) {
+                setReg(state, "inputCtrl", frame == 0 || isHeld);
+                sim.runFrame(state, random(rng));
+            }
+            setReg(state, "inputCtrl", 0);
+            states.push_back(state);
+        }
+        for (auto& [name, reg] : registers) {
+            if (sim.getRegister(states[0], name) != sim.getRegister(states[1], name)) {
+                problems.push_back("Tapping and holding fire give a different " + name + " in scenario " + std::to_string(s));
+            }
+        }
+        if (s % 2 == 1 && sim.getRegister(states[0], "ammoBullets") == 50) {
+            problems.push_back("Tapping fire didn't use a bullet in scenario " + std::to_string(s));
+        }
+    }
+
+    // Should only be able to turn around when alive
+    for (int health : {0, 1}) {
+        std::mt19937 rng(health);
+        std::vector<uint8_t> state(sim.totalQubits, 0);
+        setReg(state, "postIntro", 1);
+        setReg(state, "health", health);
+        setReg(state, "inputLeft", 1);
+        int angleBefore = sim.getRegister(state, "playerAngle");
+        sim.runFrame(state, random(rng));
+        bool hasTurned = sim.getRegister(state, "playerAngle") != angleBefore;
+        if (hasTurned != (health > 0)) {
+            problems.push_back("The player is " + std::string(hasTurned ? "alive" : "dead") + " with a health of " + std::to_string(health));
+        }
+    }
+
+    // Explore from the start of the game. Each explorer repeatedly picks somewhere it's been, favouring
+    // anywhere new, then holds random keys for a while. The player is kept alive and in the level
+    std::mutex problemMutex;
+    std::atomic<int> placesFound(0);
+    const int numExplorers = 8;
+    auto explore = [&](int seed) {
+        std::mt19937 rng(seed);
+        std::map<std::pair<int, int>, int> placeIndex;
+        std::vector<std::vector<uint8_t>> places = {std::vector<uint8_t>(sim.totalQubits, 0)};
+        std::set<int> roomsSeen;
+        int frame = 0;
+        while (frame < exploreFrames / numExplorers) {
+            int numRecent = std::min(int(places.size()), 60);
+            int chosen = rng() % 2 ? rng() % places.size() : places.size() - 1 - rng() % numRecent;
+            std::vector<uint8_t> state = places[chosen];
+            for (int i = 0; i < 100; i++, frame++) {
+                if (i % 10 == 0) {
+                    for (auto& input : inputs) {
+                        setReg(state, input, rng() % 4 == 0 || (input == "inputUp" && rng() % 2));
+                    }
+                }
+                setReg(state, "health", 100);
+                setReg(state, "elevatorPressed", 0);
+                int prevX = sim.getRegister(state, "playerX");
+                int prevY = sim.getRegister(state, "playerY");
+                sim.runFrame(state, random(rng));
+                numDirty += countDirty(state);
+                int x = sim.getRegister(state, "playerX");
+                int y = sim.getRegister(state, "playerY");
+                int inRoom = -1;
+                for (size_t j = 0; j < rooms.size(); j++) {
+                    if (x >= rooms[j][0] && x <= rooms[j][1] && y >= rooms[j][2] && y <= rooms[j][3]) {
+                        inRoom = j;
+                    }
+                }
+                if (inRoom < 0) {
+                    std::lock_guard<std::mutex> lock(problemMutex);
+                    problems.push_back("Left the map going from " + std::to_string(prevX) + "," + std::to_string(prevY) + " to " + std::to_string(x) + "," + std::to_string(y));
+                    return;
+                }
+                roomsSeen.insert(inRoom);
+                if (i % 5 == 0) {
+                    auto [loc, isNew] = placeIndex.insert({{x / 12, y / 12}, int(places.size())});
+                    if (isNew) {
+                        places.push_back(state);
+                    } else if (rng() % 8 == 0) {
+                        places[loc->second] = state;
+                    }
+                }
+            }
+        }
+        placesFound += places.size();
+        std::lock_guard<std::mutex> lock(problemMutex);
+        std::cout << "Explorer " << seed << " reached " << roomsSeen.size() << " of the " << rooms.size() << " rooms" << std::endl;
+    };
+    if (exploreFrames > 0) {
+        threads.clear();
+        for (int i = 0; i < numExplorers; i++) {
+            threads.emplace_back(explore, i);
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+    }
+
     std::ofstream file(argv[2]);
     for (auto& result : results) {
         file << result;
@@ -175,5 +302,13 @@ int main(int argc, char** argv) {
             }
         }
     }
-    return 0;
+    if (exploreFrames > 0) {
+        std::cout << "Places explored: " << placesFound << std::endl;
+    }
+    for (auto& problem : problems) {
+        std::cout << "PROBLEM: " << problem << std::endl;
+    }
+    bool failed = numDirty > 0 || numDifferent > 0 || !problems.empty();
+    std::cout << (failed ? "FAILED" : "All checks passed") << std::endl;
+    return failed;
 }

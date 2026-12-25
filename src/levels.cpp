@@ -210,7 +210,7 @@ void initLevel() {
     walls.push_back({ 91, "both", {2742, 1456, 0}, {2742, 1272, roomHeight}, true, true});
     walls.push_back({ 92, "both", {2742, 1112, 0}, {2742, 1272, roomHeight}, true, true});
     walls.push_back({ 93, "both", {2742, 1112, 0}, {2884, 1066, roomHeight}, true, true});
-    walls.push_back({ 94, "both", {2958, 1619, 0}, {2958, 1579, roomHeight}, true, true});
+    walls.push_back({ 94, "both", {2958, 1626, 0}, {2958, 1579, roomHeight}, true, true});
     walls.push_back({ 95, "both", {3143, 1502, 0}, {2958, 1579, roomHeight}, true, true});
     walls.push_back({ 96, "both", {3143, 1502, 0}, {3126, 1422, roomHeight}, true, true});
     walls.push_back({ 97, "both", {3264, 1222, 0}, {3126, 1422, roomHeight}, true, true});

@@ -1,4 +1,4 @@
-Edit 24/12/2026: I got access to Opus 5.6 and told it to optimize this, so now the qubit count is down from 72,376 to 66,435 and the gate count is down from 82.6 million to 3.9 million. There is also now a "partial" mode, in which only the logic is done as quantum and the line drawing is done classically, which cuts the qubit count down to 319 and gate count down to 407,000.
+Edit 24/12/2026, 2 years later: I got Opus 5.6 to take a look at this project, so now the qubit count is down from 72,376 to 66,435 and the gate count is down from 82.6 million to 3.9 million. There is also now a "partial" mode, in which only the logic is done as quantum and the line drawing is done classically, which cuts the qubit count down to 319 and gate count down to 407,000.
 
 -----------
 
@@ -79,9 +79,6 @@ make partial
 
 The type is written at the top of each file, so the simulators will refuse to run the wrong one. Run these from the main folder of the repository, since they need the sprites.
 
-### Making A Release
-
-Run the "release" workflow from the Actions tab on GitHub. This builds everything, generates both circuits and then creates the next release (v2, v3, etc.) with a zip for each system.
 
 ### Notes
 

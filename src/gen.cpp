@@ -274,9 +274,10 @@ int main(int argc, char** argv) {
         flipIfEqual(weaponCorrect, "currentWeapon", 1);
         flipIfAnd("weaponFrameI", {"inputCtrl", frameIsNew, weaponCorrect, noAmmo});
 
-        // On the next frame of the animation, actually fire. We need to keep this since if there's no 
-        // ammo left then we couldn't tell if this was the last shot
-        flipIfAnd(hasFired, {"inputCtrl", frameIsGood, weaponCorrect, noAmmo});
+        // On the next frame of the animation, actually fire, even if the key has since been released.
+        // We need to keep this since if there's no ammo left then we couldn't tell if this was the 
+        // last shot
+        flipIfAnd(hasFired, {frameIsGood, weaponCorrect, noAmmo});
         flipIfEqual(weaponCorrect, "currentWeapon", 1);
         uncomputeRecording(recShoot);
         subtractIf("ammoBullets", 1, hasFired);
@@ -370,8 +371,9 @@ int main(int argc, char** argv) {
     // Finish if we've ever pressed the elevator button
     flipIf("postMain", "elevatorPressed");
 
-    // Finish if we've ever died, i.e. if the health is negative
+    // Finish if we've ever died, i.e. if the health is zero or negative
     flipIfGreaterOrEqual("postLife", "health", (1 << qubitList["health"].amount) - qubitList["health"].maxLoss);
+    flipIfEqual("postLife", "health", 0);
 
     // Run the intro if not post intro, not died, not post main
     if (renderOnQubits) {
